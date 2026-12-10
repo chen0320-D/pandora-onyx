@@ -101,10 +101,14 @@ jobs:
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             modules -j"$(nproc)" 2>&1 | tail -n 30
           echo "=== 编后 ==="; df -h / | tail -1
-          # GKI 产出的是 vmlinux.symvers；vendor modpost 需要树根 Module.symvers
-          ls -l vmlinux.symvers vmlinux 2>&1 | head -5
-          cp -f vmlinux.symvers Module.symvers
-          echo "Module.symvers 行数: $(wc -l < Module.symvers)"
+          # make modules 不产出 vmlinux 本体，但会生成更完整的 Module.symvers（含 cfg80211 等模块符号）
+          ls -l vmlinux.symvers 2>&1 || true
+          if [ -s Module.symvers ]; then
+            echo "使用 make modules 生成的 Module.symvers：$(wc -l < Module.symvers) 行"
+          else
+            cp -f vmlinux.symvers Module.symvers
+            echo "回退到 vmlinux.symvers：$(wc -l < Module.symvers) 行"
+          fi
 
       # ---------- 2. MiCode WLAN 源码 ----------
       - name: 拉 MiCode WLAN 驱动源码
