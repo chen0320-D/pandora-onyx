@@ -152,12 +152,16 @@ jobs:
           echo "=== 编前 ==="; df -h / | tail -1
           # CONFIG_QCA_CLD_WLAN 是 vendor Kconfig 项，GKI 树里没有；直接用 make 变量打开。
           # KBUILD_MODPOST_WARN=1：cnss2 等平台模块未编，先允许未定义符号（只验证能否产出 .ko）
+          # 头文件分散在近百个子目录，逐个补不可持续：一次性把所有含 .h 的目录加进 include。
+          INCS=$(find "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" -name '*.h' -exec dirname {} \; \
+                 | sort -u | sed 's/^/-I/' | tr '\n' ' ')
+          echo "收集到 include 目录数: $(echo "$INCS" | wc -w)"
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             CONFIG_QCA_CLD_WLAN=m \
             CONFIG_HELIUMPLUS=y \
             KBUILD_MODPOST_WARN=1 \
-            KCFLAGS="-I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/src/ce -I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/inc -I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/src" \
+            KCFLAGS="$INCS" \
             M=drivers/staging/qcacld-3.0 \
             modules -j"$(nproc)" 2>&1 | tail -n 60
           echo "=== 编后 ==="; df -h / | tail -1
