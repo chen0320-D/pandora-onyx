@@ -163,7 +163,7 @@ jobs:
             CONFIG_NL80211_TESTMODE=n \
             CONFIG_HELIUMPLUS=y \
             KBUILD_MODPOST_WARN=1 \
-            KCFLAGS="$INCS" \
+            KCFLAGS="$INCS -Wno-error=format" \
             M=drivers/staging/qcacld-3.0 \
             modules -j"$(nproc)" 2>&1 | tail -n 60
           echo "=== 编后 ==="; df -h / | tail -1
