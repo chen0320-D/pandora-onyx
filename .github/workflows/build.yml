@@ -54,9 +54,18 @@ jobs:
         run: |
           set -e
           echo "=== 前 ==="; df -h / | tail -1
-          git clone --quiet --depth=1 --filter=blob:none --no-checkout \
-            -b android15-release \
-            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
+          for i in 1 2 3 4; do
+            echo "--- clone 尝试 $i ---"
+            rm -rf clang-repo
+            if git clone --quiet --depth=1 --filter=blob:none --no-checkout \
+                 -b android15-release \
+                 https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo; then
+              break
+            fi
+            echo "clone 失败（googlesource 偶发 503），15 秒后重试"
+            sleep 15
+            [ "$i" = "4" ] && { echo "::error::clang 仓库四次拉取均失败"; exit 1; }
+          done
           cd clang-repo
           git sparse-checkout init --cone
           git sparse-checkout set "clang-${CLANG_VERSION}"
