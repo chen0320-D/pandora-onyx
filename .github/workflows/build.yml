@@ -1,0 +1,129 @@
+name: build-wcn7750
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'baseline=未改驱动；awdl=打 qualcomm-airdrop 补丁'
+        required: true
+        default: 'baseline'
+        type: choice
+        options: [baseline, awdl]
+      ack_branch:
+        description: 'ACK 分支（对应 KMI android15-8）'
+        required: true
+        default: 'android15-6.6-2026-01'
+
+env:
+  CLANG_VERSION: r510928          # 来自 ACK android15-6.6 的 build.config.constants
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 腾出磁盘空间
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 8192
+          temp-reserve-mb: 2048
+          remove-dotnet: true
+          remove-android: true
+          remove-haskell: true
+          remove-codeql: true
+          remove-docker-images: true
+
+      - name: 显示可用空间
+        run: df -h /
+
+      # ---------- 0. AOSP prebuilt clang ----------
+      - name: 下载 clang ${{ env.CLANG_VERSION }}
+        run: |
+          set -e
+          mkdir -p "$GITHUB_WORKSPACE/clang"
+          curl -fsSL --retry 3 \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-${CLANG_VERSION}.tar.gz?format=TEXT" \
+            | base64 -d | tar xz -C "$GITHUB_WORKSPACE/clang"
+          echo "$GITHUB_WORKSPACE/clang/bin" >> "$GITHUB_PATH"
+          "$GITHUB_WORKSPACE/clang/bin/clang" --version | head -2
+
+      # ---------- 1. ACK 内核树（只 modules_prepare，不编 Image） ----------
+      - name: 拉 ACK 6.6 内核树
+        run: |
+          set -e
+          git clone --depth=1 --filter=blob:none -b "${{ inputs.ack_branch }}" \
+            https://android.googlesource.com/kernel/common ack
+          cd ack && git log -1 --oneline
+
+      - name: 准备内核头与符号表
+        run: |
+          set -e
+          cd ack
+          make ARCH=arm64 LLVM=1 CC="clang" gki_defconfig
+          make ARCH=arm64 LLVM=1 CC="clang" \
+            KBUILD_GENDWARFKSYMS_STABLE=1 \
+            modules_prepare -j"$(nproc)"
+          ls -l Module.symvers || true
+
+      # ---------- 2. MiCode WLAN 源码（onyx-v-oss） ----------
+      - name: 拉 MiCode WLAN 驱动源码
+        run: |
+          set -e
+          git clone --depth=1 --filter=blob:none -b onyx-v-oss \
+            https://github.com/MiCode/vendor_qcom_opensource_wlan wlan-src
+          cd wlan-src && git log -1 --oneline
+
+      - name: 应用补丁（awdl 模式）
+        if: inputs.target == 'awdl'
+        run: |
+          set -e
+          cd wlan-src
+          shopt -s nullglob
+          for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "== $p"
+            git apply --3way "$p" || { echo "补丁失败: $p"; exit 1; }
+          done
+
+      # ---------- 3. 编译 ----------
+      - name: 编 qcacld-3.0
+        run: |
+          set -e
+          cd ack
+          make ARCH=arm64 LLVM=1 CC="clang" \
+            KBUILD_GENDWARFKSYMS_STABLE=1 \
+            M="$GITHUB_WORKSPACE/wlan-src/qcacld-3.0" \
+            CONFIG_NL80211_TESTMODE=y \
+            modules -j"$(nproc)" 2>&1 | tail -n 60
+          find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -ls
+
+      - name: 编 qca-wifi-host-cmn
+        run: |
+          set -e
+          cd ack
+          make ARCH=arm64 LLVM=1 CC="clang" \
+            KBUILD_GENDWARFKSYMS_STABLE=1 \
+            M="$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" \
+            CONFIG_NL80211_TESTMODE=y \
+            modules -j"$(nproc)" 2>&1 | tail -n 60
+          find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -ls
+
+      # ---------- 4. CRC 比对（决定性判据） ----------
+      - name: 与手机 KMI CRC 比对
+        run: |
+          KO=$(find "$GITHUB_WORKSPACE/wlan-src" -name 'qca_cld3*.ko' | head -1)
+          echo "KO=$KO"
+          [ -n "$KO" ] || { echo "没有编出 .ko"; exit 1; }
+          python3 tools/kocrc.py "$KO" crc/onyx-kmi-crc.json --allow-missing | tee crc-report.txt
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ko-${{ inputs.target }}
+          path: |
+            **/*.ko
+            crc-report.txt
+          if-no-files-found: warn
