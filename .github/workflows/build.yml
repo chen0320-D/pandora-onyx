@@ -124,6 +124,13 @@ jobs:
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" ack/drivers/staging/qca-wifi-host-cmn
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/platform"           ack/drivers/staging/wlan-platform
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/fw-api"             ack/drivers/staging/fw-api
+          # qcacld 里写的是 #include <net/cnss2.h>，而头文件在 platform/inc/，
+          # 用内核树自带的 include/ 目录做一次软链，避免改源码。
+          mkdir -p ack/include/net
+          for f in "$GITHUB_WORKSPACE"/wlan-src/platform/inc/*.h; do
+            ln -sfn "$f" "ack/include/net/$(basename "$f")"
+          done
+          ls -l ack/include/net/ | grep -E 'cnss|icnss'
           ls -l ack/drivers/staging/ | grep -E 'qcacld|qca-wifi|wlan-platform|fw-api'
 
       - name: 编 qcacld-3.0（含 qca-wifi-host-cmn）
