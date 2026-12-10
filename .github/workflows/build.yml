@@ -157,6 +157,7 @@ jobs:
             CONFIG_QCA_CLD_WLAN=m \
             CONFIG_HELIUMPLUS=y \
             KBUILD_MODPOST_WARN=1 \
+            KCFLAGS="-I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/src/ce -I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/inc -I$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn/hif/src" \
             M=drivers/staging/qcacld-3.0 \
             modules -j"$(nproc)" 2>&1 | tail -n 60
           echo "=== 编后 ==="; df -h / | tail -1
