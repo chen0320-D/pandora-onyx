@@ -106,9 +106,19 @@ jobs:
           if [ -s Module.symvers ]; then
             echo "使用 make modules 生成的 Module.symvers：$(wc -l < Module.symvers) 行"
           else
-            cp -f vmlinux.symvers Module.symvers
-            echo "回退到 vmlinux.symvers：$(wc -l < Module.symvers) 行"
+            echo "::error::缺少 Module.symvers（make modules 未生成），不回退到残缺的 vmlinux.symvers"
+            exit 1
           fi
+          # 非空不等于完整：必须确认里面真的有 cfg80211 这类模块级导出符号
+          miss=0
+          for s in cfg80211_register_wiphy wiphy_new_nm cfg80211_vendor_cmd_reply __cfg80211_alloc_event_skb; do
+            if grep -q "[[:space:]]$s[[:space:]]" Module.symvers; then
+              echo "  ✓ $s"
+            else
+              echo "  ✗ $s 不在符号表里"; miss=$((miss+1))
+            fi
+          done
+          [ "$miss" -eq 0 ] || { echo "::error::Module.symvers 缺 $miss 个关键符号，符号表不完整"; exit 1; }
 
       # ---------- 2. MiCode WLAN 源码 ----------
       - name: 拉 MiCode WLAN 驱动源码
