@@ -94,26 +94,25 @@ jobs:
           done
 
       # ---------- 3. 编译 ----------
-      - name: 编 qcacld-3.0
+      # MiCode 的 Kbuild 是内核树内构建（引用 drivers/staging/qcacld-3.0/configs/...），
+      # 不能用外部模块 M=/abs/path。软链进 ACK 树后按 staging 目录编。
+      - name: 软链进内核树
         run: |
           set -e
-          cd ack
-          make ARCH=arm64 LLVM=1 CC="clang" \
-            KBUILD_GENDWARFKSYMS_STABLE=1 \
-            M="$GITHUB_WORKSPACE/wlan-src/qcacld-3.0" \
-            CONFIG_NL80211_TESTMODE=y \
-            modules -j"$(nproc)" 2>&1 | tail -n 60
-          find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -ls
+          ln -sfn "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0"      ack/drivers/staging/qcacld-3.0
+          ln -sfn "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" ack/drivers/staging/qca-wifi-host-cmn
+          ls -l ack/drivers/staging/ | grep -E 'qcacld|qca-wifi'
 
-      - name: 编 qca-wifi-host-cmn
+      - name: 编 qcacld-3.0（含 qca-wifi-host-cmn）
         run: |
-          set -e
+          set -o pipefail
           cd ack
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
-            M="$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" \
             CONFIG_NL80211_TESTMODE=y \
-            modules -j"$(nproc)" 2>&1 | tail -n 60
+            M=drivers/staging/qcacld-3.0 \
+            modules -j"$(nproc)" 2>&1 | tail -n 80
+          echo "--- 产物 ---"
           find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -ls
 
       # ---------- 4. CRC 比对（决定性判据） ----------
