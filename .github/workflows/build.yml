@@ -20,7 +20,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
 
     steps:
       - uses: actions/checkout@v4
@@ -66,13 +66,15 @@ jobs:
 
       - name: 准备内核头与符号表
         run: |
-          set -e
+          set -o pipefail
           cd ack
           make ARCH=arm64 LLVM=1 CC="clang" gki_defconfig
+          # modules_prepare 不产出 Module.symvers，modpost 会因为缺符号表直接跳过链接。
+          # 必须真正编出 vmlinux 才有 Module.symvers（约 40–80 分钟）。
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
-            modules_prepare -j"$(nproc)"
-          ls -l Module.symvers || true
+            vmlinux -j"$(nproc)" 2>&1 | tail -n 40
+          ls -l Module.symvers vmlinux 2>&1 | head -5
 
       # ---------- 2. MiCode WLAN 源码（onyx-v-oss） ----------
       - name: 拉 MiCode WLAN 驱动源码
