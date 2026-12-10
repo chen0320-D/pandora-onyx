@@ -159,6 +159,7 @@ jobs:
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             CONFIG_QCA_CLD_WLAN=m \
+            CONFIG_QCA_CLD_WLAN_PROFILE=sun_gki_wcn7750 \
             CONFIG_HELIUMPLUS=y \
             KBUILD_MODPOST_WARN=1 \
             KCFLAGS="$INCS" \
