@@ -40,15 +40,21 @@ jobs:
         run: df -h /
 
       # ---------- 0. AOSP prebuilt clang ----------
+      # Gitiles 的 +archive 对 prebuilts/clang 返回 400，改用部分克隆 + sparse checkout。
+      # r510928 只存在于 android15-release 分支，不在 main 的 HEAD。
       - name: 下载 clang ${{ env.CLANG_VERSION }}
         run: |
           set -e
-          mkdir -p "$GITHUB_WORKSPACE/clang"
-          curl -fsSL --retry 3 \
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-${CLANG_VERSION}.tar.gz?format=TEXT" \
-            | base64 -d | tar xz -C "$GITHUB_WORKSPACE/clang"
-          echo "$GITHUB_WORKSPACE/clang/bin" >> "$GITHUB_PATH"
-          "$GITHUB_WORKSPACE/clang/bin/clang" --version | head -2
+          git clone --quiet --depth=1 --filter=blob:none --no-checkout \
+            -b android15-release \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
+          cd clang-repo
+          git sparse-checkout init --cone
+          git sparse-checkout set "clang-${CLANG_VERSION}"
+          git checkout --quiet
+          du -sh "clang-${CLANG_VERSION}" || true
+          echo "$GITHUB_WORKSPACE/clang-repo/clang-${CLANG_VERSION}/bin" >> "$GITHUB_PATH"
+          "$GITHUB_WORKSPACE/clang-repo/clang-${CLANG_VERSION}/bin/clang" --version | head -2
 
       # ---------- 1. ACK 内核树（只 modules_prepare，不编 Image） ----------
       - name: 拉 ACK 6.6 内核树
