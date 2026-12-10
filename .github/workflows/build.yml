@@ -129,6 +129,9 @@ jobs:
       - name: 软链进内核树
         run: |
           set -e
+          rm -rf "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0/cmn"
+          ln -sfn "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0/cmn"
+          ls "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0/cmn/" | head -3
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0"        ack/drivers/staging/qcacld-3.0
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" ack/drivers/staging/qca-wifi-host-cmn
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/platform"           ack/drivers/staging/wlan-platform
