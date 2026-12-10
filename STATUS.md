@@ -57,3 +57,49 @@
 - 编译期 `undefined!` 与运行期符号解析是两件事，不能混为一谈
 - `CONFIG_CFI_CLANG=y`：配置一致 ≠ CFI ABI 一致
 - 产出的 `.ko` 名字（`wlan.ko` vs `qca_cld3_wcn7750.ko`）可能需要 `MODNAME` 指定
+
+---
+
+## 2026-12-10 收工记录（第 16 轮）
+
+**里程碑：编译阶段全部通过，已进入 modpost 符号解析。**
+
+```
+CC [M] ... target_if_direct_buf_rx_main.o
+CC [M] ... wmi_unified_dbr_tlv.o
+CC [M] ... pld_common.o
+CC [M] ... pld_ipci.o
+        ↓
+WARNING: modpost: "wiphy_new_nm"             [wlan.ko] undefined!
+WARNING: modpost: "wiphy_register"           [wlan.ko] undefined!
+WARNING: modpost: "cfg80211_vendor_cmd_reply" [wlan.ko] undefined!
+```
+
+根因：手机上 `cfg80211` 是**独立模块**，它的导出符号不在 `vmlinux.symvers` 里。只编 vmlinux
+拿到的符号表不完整，必须编 kernel modules 才有完整 `Module.symvers`。
+
+已改为 `make modules`，run `48555332875` 夜间运行（21:21 起，预计 22:30–23:00）。
+
+### 下一轮（明天）优先级
+
+1. 看 `48555332875` 是否产出 `wlan.ko`
+2. 若仍有 undefined：对照手机 `/sys/module/*/holders` 与 525 条 CRC 表，确认缺的是哪个模块
+3. 模块名对齐：`wlan.ko` → `qca_cld3_wcn7750.ko`（`MODNAME` 变量）
+4. 跑 `kocrc.py` 做 CRC 判定 —— **这才是第一道真判据**
+
+### 技术债
+
+- [ ] 清理诊断性 include 补丁（全量 KCFLAGS -I），验证 profile 是否真的够用
+- [ ] 修正 `wlan_hdd_tsf.c` 三处 `%d` → `%llu` 格式串
+- [ ] 恢复严格编译检查（去掉 `-Wno-error=format`）
+- [ ] 内核产物缓存（绑 ACK commit + config 哈希 + clang 版本 + 构建参数）
+
+### 今日学到的判断方法
+
+| 之前 | 之后 |
+|---|---|
+| 相信退出码 | 检查实际产物 |
+| 补齐缺失文件 | 理解构建系统布局 |
+| 猜测配置 | 用手机 config / 符号表反推 |
+| 追求编译通过 | 区分正确性与兼容性 |
+
