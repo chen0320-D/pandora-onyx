@@ -80,8 +80,17 @@ jobs:
         run: |
           set -e
           echo "=== 前 ==="; df -h / | tail -1
-          git clone --depth=1 --filter=blob:none -b "${{ inputs.ack_branch }}" \
-            https://android.googlesource.com/kernel/common ack
+          for i in 1 2 3 4; do
+            echo "--- ACK clone 尝试 $i ---"
+            rm -rf ack
+            if git clone --depth=1 --filter=blob:none -b "${{ inputs.ack_branch }}" \
+                 https://android.googlesource.com/kernel/common ack; then
+              break
+            fi
+            echo "clone 失败（googlesource 偶发 502/503），20 秒后重试"
+            sleep 20
+            [ "$i" = "4" ] && { echo "::error::ACK 仓库四次拉取均失败"; exit 1; }
+          done
           cd ack && git log -1 --oneline
           du -sh .git | tail -1
           echo "=== 后 ==="; df -h / | tail -1
