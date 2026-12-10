@@ -16,39 +16,44 @@ on:
 
 env:
   CLANG_VERSION: r510928          # 来自 ACK android15-6.6 的 build.config.constants
+  MIN_FREE_KIB: 31457280          # 30 GiB —— 编译准入线，不是「能编完」的保证
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 350
 
     steps:
       - uses: actions/checkout@v4
 
       - name: 腾出磁盘空间
-        # easimon/maximize-build-space 在 ubuntu-26.04 上会把 / 压到只剩 2G，
-        # 编译产物写不下。改成手动删预装工具链，并强制校验可用空间。
+        # maximize-build-space 在 ubuntu-26.04 上会把 / 压到只剩 2G，改用手动清理。
         run: |
           set -e
+          echo "=== 清理前 ==="; df -h /
           sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/lib/android \
                       /usr/local/share/chromium /opt/ghc /opt/hostedtoolcache/CodeQL \
                       /opt/microsoft /usr/local/share/boost /opt/az /opt/google \
-                      /usr/local/lib/node_modules /usr/lib/jvm || true
+                      /usr/local/lib/node_modules /usr/lib/jvm \
+                      /opt/hostedtoolcache/Java_Temurin-Hotspot_jdk \
+                      /opt/hostedtoolcache/Ruby /opt/hostedtoolcache/go \
+                      /opt/hostedtoolcache/PyPy /usr/local/aws-cli || true
           sudo apt-get clean || true
-          df -h /
+          sudo rm -rf /var/lib/apt/lists/* || true
+          echo "=== 清理后 ==="; df -h /
           avail=$(df -Pk / | awk 'NR==2{print $4}')
-          echo "avail_kb=$avail"
-          [ "$avail" -gt 20000000 ] || { echo "可用空间不足 20G，终止"; exit 1; }
-
-      - name: 显示可用空间
-        run: df -h /
+          echo "avail_kib=$avail  (需 >= $MIN_FREE_KIB = 30 GiB)"
+          if [ "$avail" -lt "$MIN_FREE_KIB" ]; then
+            echo "::error::可用空间不足 30 GiB，终止（不白跑编译）"
+            exit 1
+          fi
 
       # ---------- 0. AOSP prebuilt clang ----------
-      # Gitiles 的 +archive 对 prebuilts/clang 返回 400，改用部分克隆 + sparse checkout。
-      # r510928 只存在于 android15-release 分支，不在 main 的 HEAD。
+      # Gitiles 的 +archive 对 prebuilts/clang 返回 400；r510928 只在 android15-release 分支。
       - name: 下载 clang ${{ env.CLANG_VERSION }}
         run: |
           set -e
+          echo "=== 前 ==="; df -h / | tail -1
           git clone --quiet --depth=1 --filter=blob:none --no-checkout \
             -b android15-release \
             https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 clang-repo
@@ -59,34 +64,42 @@ jobs:
           du -sh "clang-${CLANG_VERSION}" || true
           echo "$GITHUB_WORKSPACE/clang-repo/clang-${CLANG_VERSION}/bin" >> "$GITHUB_PATH"
           "$GITHUB_WORKSPACE/clang-repo/clang-${CLANG_VERSION}/bin/clang" --version | head -2
+          echo "=== 后 ==="; df -h / | tail -1
 
-      # ---------- 1. ACK 内核树（只 modules_prepare，不编 Image） ----------
+      # ---------- 1. ACK 内核树 ----------
       - name: 拉 ACK 6.6 内核树
         run: |
           set -e
+          echo "=== 前 ==="; df -h / | tail -1
           git clone --depth=1 --filter=blob:none -b "${{ inputs.ack_branch }}" \
             https://android.googlesource.com/kernel/common ack
           cd ack && git log -1 --oneline
+          du -sh .git | tail -1
+          echo "=== 后 ==="; df -h / | tail -1
 
-      - name: 准备内核头与符号表
+      - name: 准备内核头与符号表（编 vmlinux）
         run: |
           set -o pipefail
           cd ack
+          echo "=== 编前 ==="; df -h / | tail -1
           make ARCH=arm64 LLVM=1 CC="clang" gki_defconfig
-          # modules_prepare 不产出 Module.symvers，modpost 会因为缺符号表直接跳过链接。
-          # 必须真正编出 vmlinux 才有 Module.symvers（约 40–80 分钟）。
+          # modules_prepare 不产出 Module.symvers；必须编出 vmlinux 才有，modpost 才能链接 .ko
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             vmlinux -j"$(nproc)" 2>&1 | tail -n 40
+          echo "=== 编后 ==="; df -h / | tail -1
           ls -l Module.symvers vmlinux 2>&1 | head -5
+          du -sh . | tail -1
 
-      # ---------- 2. MiCode WLAN 源码（onyx-v-oss） ----------
+      # ---------- 2. MiCode WLAN 源码 ----------
       - name: 拉 MiCode WLAN 驱动源码
         run: |
           set -e
           git clone --depth=1 --filter=blob:none -b onyx-v-oss \
             https://github.com/MiCode/vendor_qcom_opensource_wlan wlan-src
           cd wlan-src && git log -1 --oneline
+          du -sh . | tail -1
+          df -h / | tail -1
 
       - name: 应用补丁（awdl 模式）
         if: inputs.target == 'awdl'
@@ -96,16 +109,14 @@ jobs:
           shopt -s nullglob
           for p in "$GITHUB_WORKSPACE"/patches/*.patch; do
             echo "== $p"
-            git apply --3way "$p" || { echo "补丁失败: $p"; exit 1; }
+            git apply --3way "$p" || { echo "::error::补丁失败 $p"; exit 1; }
           done
 
-      # ---------- 3. 编译 ----------
-      # MiCode 的 Kbuild 是内核树内构建（引用 drivers/staging/qcacld-3.0/configs/...），
-      # 不能用外部模块 M=/abs/path。软链进 ACK 树后按 staging 目录编。
+      # ---------- 3. 编译（内核树内 staging 目录，不是外部模块） ----------
       - name: 软链进内核树
         run: |
           set -e
-          ln -sfn "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0"      ack/drivers/staging/qcacld-3.0
+          ln -sfn "$GITHUB_WORKSPACE/wlan-src/qcacld-3.0"       ack/drivers/staging/qcacld-3.0
           ln -sfn "$GITHUB_WORKSPACE/wlan-src/qca-wifi-host-cmn" ack/drivers/staging/qca-wifi-host-cmn
           ls -l ack/drivers/staging/ | grep -E 'qcacld|qca-wifi'
 
@@ -113,12 +124,13 @@ jobs:
         run: |
           set -o pipefail
           cd ack
+          echo "=== 编前 ==="; df -h / | tail -1
           make ARCH=arm64 LLVM=1 CC="clang" \
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             CONFIG_NL80211_TESTMODE=y \
             M=drivers/staging/qcacld-3.0 \
             modules -j"$(nproc)" 2>&1 | tail -n 80
-          echo "--- 产物 ---"
+          echo "=== 编后 ==="; df -h / | tail -1
           find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -ls
 
       # ---------- 4. CRC 比对（决定性判据） ----------
@@ -126,7 +138,7 @@ jobs:
         run: |
           KO=$(find "$GITHUB_WORKSPACE/wlan-src" -name 'qca_cld3*.ko' | head -1)
           echo "KO=$KO"
-          [ -n "$KO" ] || { echo "没有编出 .ko"; exit 1; }
+          [ -n "$KO" ] || { echo "::error::没有编出 .ko"; exit 1; }
           python3 tools/kocrc.py "$KO" crc/onyx-kmi-crc.json --allow-missing | tee crc-report.txt
 
       - name: 上传产物
