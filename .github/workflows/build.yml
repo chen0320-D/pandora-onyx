@@ -88,7 +88,11 @@ jobs:
             KBUILD_GENDWARFKSYMS_STABLE=1 \
             vmlinux -j"$(nproc)" 2>&1 | tail -n 40
           echo "=== 编后 ==="; df -h / | tail -1
-          ls -l Module.symvers vmlinux 2>&1 | head -5
+          # GKI 编 vmlinux 产出的是 vmlinux.symvers，不是 Module.symvers；
+          # vendor 模块的 modpost 需要树根的 Module.symvers，这里补一份。
+          ls -l vmlinux.symvers vmlinux 2>&1 | head -5
+          cp -f vmlinux.symvers Module.symvers
+          echo "Module.symvers 行数: $(wc -l < Module.symvers)"
           du -sh . | tail -1
 
       # ---------- 2. MiCode WLAN 源码 ----------
