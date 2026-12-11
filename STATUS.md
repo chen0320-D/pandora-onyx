@@ -103,3 +103,53 @@ WARNING: modpost: "cfg80211_vendor_cmd_reply" [wlan.ko] undefined!
 | 猜测配置 | 用手机 config / 符号表反推 |
 | 追求编译通过 | 区分正确性与兼容性 |
 
+
+---
+
+## 2026-12-11 项目结案
+
+```
+✅ qcacld-3.0 成功编译（19 轮构建）
+✅ 产出 wlan.ko —— 339,043,280 字节
+✅ CRC 自动化验证（tools/kocrc.py，525 条基准表）
+✅ 确认与 Paimon 内核存在符号版本差异
+❌ 未实现 Paimon 兼容
+✅ 原厂驱动未被替换，手机 Wi-Fi 未受影响
+🔒 项目停止，成果保留
+```
+
+### 最终判定
+
+```
+模块导入符号: 444   基准表: 525
+一致: 196    CRC 不一致: 244    基准表外: 4
+结论: FAIL —— 不可加载
+```
+
+不一致横跨 `cfg80211_*`、`skb_*`、`netdev`、乃至 `__arch_copy_from_user`。
+`copy_from_user` 这种最稳定的基础符号都不一致，说明这不是个别结构体差异，而是
+**整个类型信息与 Paimon 内核不一致** —— 根因是我们拿不到 Paimon 真实的构建配置
+（`/proc/config.gz` 里写着 `# CONFIG_CFG80211 is not set`，手机上却跑着 cfg80211 模块）。
+
+### 出口评估（均未执行）
+
+| 出口 | 代价 |
+|---|---|
+| 自编 GKI 内核，模块与内核同源 | 放弃 Paimon，折腾与风险都大 |
+| 等 Paimon 开源或公布 config | 不可控 |
+| **停在这里**（当前选择） | 已证明「能编出来但装不上」 |
+
+### 留下的资产
+
+- `crc/onyx-kmi-crc.json`：525 条 symbol→CRC，本机 ABI 指纹（提取方法可复用于任何机型）
+- `tools/kocrc.py`：模块 CRC 判定器，实测可用（原厂 ko 跑出 525/525 PASS）
+- `.github/workflows/build.yml`：可从零复现整套交叉编译（ACK 6.6 + MiCode onyx-v-oss）
+- 19 轮踩坑记录（见 `STATUS.md` 构建轮次表）
+
+### 技术债（未偿还，随项目归档）
+
+- [ ] 清理诊断性 include 补丁（全量 KCFLAGS -I）
+- [ ] 修 `wlan_hdd_tsf.c` 三处 `%d` → `%llu`
+- [ ] 恢复严格编译检查（去掉 `-Wno-error=format`、`KBUILD_MODPOST_WARN=1`）
+- [ ] 内核产物缓存
+- [ ] 模块名对齐 `qca_cld3_wcn7750.ko`（`MODNAME`）
