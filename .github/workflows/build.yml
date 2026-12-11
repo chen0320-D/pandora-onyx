@@ -102,6 +102,13 @@ jobs:
           # 用从手机 /proc/config.gz 导出的配置，保证 CONFIG_CFI_CLANG / MODVERSIONS 与真机一致
           cp "$GITHUB_WORKSPACE/onyx.config" .config
           make ARCH=arm64 LLVM=1 CC="clang" olddefconfig 2>&1 | tail -5
+          # 手机的 cfg80211 / mac80211 是由构建提供的独立模块，不在 GKI 的 /proc/config.gz 里
+          # （config 里写着 "CONFIG_CFG80211 is not set"），必须显式开成 =m，否则：
+          #   1. make modules 不会产出 cfg80211.ko
+          #   2. Module.symvers 缺 cfg80211_* 符号，qcacld 的 modpost 必然 undefined
+          scripts/config --file .config -m CFG80211 -m MAC80211 -e RFKILL -e WLAN
+          make ARCH=arm64 LLVM=1 CC="clang" olddefconfig 2>&1 | tail -3
+          grep -E '^CONFIG_(CFG80211|MAC80211)=' .config || true
           grep -E '^CONFIG_(CFI_CLANG|MODVERSIONS|LOCALVERSION)=' .config || true
           echo "=== 编前 ==="; df -h / | tail -1
           # 只编 vmlinux 的 symvers 缺 cfg80211/mac80211 这些「模块级」导出符号，
