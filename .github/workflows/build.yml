@@ -127,7 +127,7 @@ jobs:
           fi
           # 非空不等于完整：必须确认里面真的有 cfg80211 这类模块级导出符号
           miss=0
-          for s in cfg80211_register_wiphy wiphy_new_nm cfg80211_vendor_cmd_reply __cfg80211_alloc_event_skb; do
+          for s in wiphy_register wiphy_new_nm cfg80211_vendor_cmd_reply __cfg80211_alloc_event_skb; do
             if grep -q "[[:space:]]$s[[:space:]]" Module.symvers; then
               echo "  ✓ $s"
             else
