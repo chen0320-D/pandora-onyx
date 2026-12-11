@@ -205,8 +205,9 @@ jobs:
       # ---------- 4. CRC 比对（决定性判据） ----------
       - name: 与手机 KMI CRC 比对
         run: |
-          KO=$(find "$GITHUB_WORKSPACE/wlan-src" -name 'qca_cld3*.ko' | head -1)
+          KO=$(find "$GITHUB_WORKSPACE/wlan-src" -name '*.ko' -size +1M | head -1)
           echo "KO=$KO"
+          ls -lh "$KO" 2>/dev/null || true
           [ -n "$KO" ] || { echo "::error::没有编出 .ko"; exit 1; }
           python3 tools/kocrc.py "$KO" crc/onyx-kmi-crc.json --allow-missing | tee crc-report.txt
 
